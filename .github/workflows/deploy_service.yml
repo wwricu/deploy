@@ -26,5 +26,5 @@ jobs:
             docker stop basic-service
             docker rm basic-service
             cd /data/deploy
-            docker-compose -f docker-compose.yml up -d basic-service
+            docker compose -f docker-compose.yml up -d basic-service
             docker image prune -f

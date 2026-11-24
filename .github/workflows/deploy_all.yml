@@ -26,5 +26,5 @@ jobs:
             docker stop $(docker ps -aq)
             docker rm $(docker ps -aq)
             cd /data/deploy
-            docker-compose -f docker-compose.yml up -d
+            docker compose -f docker-compose.yml up -d
             docker image prune -f

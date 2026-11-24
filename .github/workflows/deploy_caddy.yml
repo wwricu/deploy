@@ -2,7 +2,7 @@ name: Deploy caddy
 on:
   workflow_dispatch:
 concurrency:
-  group: production-deploy
+  group: deploy
   cancel-in-progress: false
 permissions:
   contents: read
@@ -23,4 +23,4 @@ jobs:
             cd /data/deploy
             docker run --rm --env-file .env -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
               caddy:2-alpine validate --config /etc/caddy/Caddyfile
-            docker-compose -f docker-compose.yml up -d --force-recreate caddy
+            docker compose -f docker-compose.yml up -d --force-recreate caddy
