@@ -24,7 +24,6 @@
 
 {$DIRECT_HOSTNAME} {
 	tls me@wwr.icu
-	encode gzip
 
 	@bp path /bp /bp/*
 	handle @bp {
@@ -51,6 +50,7 @@
 	}
 
 	handle {
+		encode gzip
 		header X-Robots-Tag "noindex, nofollow"
 		reverse_proxy {
 			to https://{$ADMIN_HOSTNAME}
