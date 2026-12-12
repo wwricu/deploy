@@ -50,12 +50,7 @@
 	}
 
 	handle {
-		encode gzip
-		header X-Robots-Tag "noindex, nofollow"
-		reverse_proxy {
-			to https://{$ADMIN_HOSTNAME}
-			header_up Host {upstream_hostport}
-		}
+		redir https://{$LIST_DOMAIN}{uri} temporary
 	}
 
 	log {

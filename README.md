@@ -7,16 +7,16 @@ VPS stack: Caddy edge + basic-service + the proxy inbounds. The blog is a Vercel
 | Env var | Value | Served by |
 | --- | --- | --- |
 | `API_HOSTNAME` | `api.wwr.icu` (Cloudflare proxied) | Caddy: `/open/*` and `/admin/*` only |
-| `DIRECT_HOSTNAME` | `btp.wwr.icu` (Cloudflare DNS-only, must point at the VPS) | Caddy: `/bp`, `/btp`, `/h2`, `/h2t` proxies, everything else -> `https://{$ADMIN_HOSTNAME}` |
+| `DIRECT_HOSTNAME` | `btp.wwr.icu` (Cloudflare DNS-only, must point at the VPS) | Caddy: `/bp`, `/btp`, `/h2`, `/h2t` proxies, everything else -> 302 to `https://{$LIST_DOMAIN}` |
 | `RESOURCE_HOSTNAME` | `res.wwr.icu` (CNAME to `api.wwr.icu`) | Caddy: `/image/*` only |
-| `ADMIN_HOSTNAME` | `admin.wwr.icu` (Cloudflare proxied, Vercel `admin-page`) | Caddy: the reverse-proxy target behind `DIRECT_HOST`'s catch-all |
+| `LIST_DOMAIN` | `list.wwr.icu` (Cloudflare proxied, OpenList) | redirect target of `DIRECT_HOSTNAME`'s catch-all |
+| `ADMIN_HOSTNAME` | `admin.wwr.icu` (Cloudflare proxied, Vercel `admin-page`) | no longer referenced by the Caddyfile; the secret and the container env are still wired |
 | `SSH_HOSTNAME` | the VPS address, used only as the CI ssh/scp target | not a site |
 
 Off this box: `wwr.icu`, `dev.wwr.icu` and `preview.wwr.icu` are the Vercel `blog-page` project,
 `devtoys.wwr.icu` is the Vercel `devtoys` project, and `admin.wwr.icu` is the Vercel `admin-page`
 project - it replaces `manage.wwr.icu`, which is retired. The SPA then bridges its own `/api/*` to
-`https://api.wwr.icu/admin/*`; nothing else of the admin app is served from the VPS, which only
-fetches that site as the `ADMIN_HOSTNAME` front behind `DIRECT_HOSTNAME`.
+`https://api.wwr.icu/admin/*`; nothing else of the admin app is served from the VPS.
 
 The `/bp`, `/btp`, `/h2` and `/h2t` inbounds used to live on `admin.wwr.icu` (in the Caddyfile bundled with the
 `admin-page` image). Once that name is a CNAME to Vercel it can no longer reach this box, so client configs
@@ -29,7 +29,7 @@ basic-service answers on three path groups:
 
 - `/open/*` - what the blog renders. Public.
 - `/image/*` - image redirects. Public, but only exposed on `RESOURCE_HOSTNAME`.
-- `/admin/*` - login, manage, post, tag. Reachable from outside through Caddy's `/admin/*` route on `API_HOSTNAME` - no other path on that host is proxied to the service at all - and, since `DIRECT_HOST`'s catch-all fronts `admin.wwr.icu`, through that SPA's own `/api/*` bridge on the second name. Both are public URLs; inside the group the session cookie (`is_admin`) decides. There is no shared secret between Caddy and the service any more: a container on the compose network that dials `basic-service:8000` directly reaches these handlers, which is why `expose:` (never `ports:`) is what keeps that port off the host.
+- `/admin/*` - login, manage, post, tag. Reachable from outside through Caddy's `/admin/*` route on `API_HOSTNAME` - no other path on that host is proxied to the service at all - and through that SPA's own `/api/*` bridge on `admin.wwr.icu`. Both are public URLs; inside the group the session cookie (`is_admin`) decides. There is no shared secret between Caddy and the service any more: a container on the compose network that dials `basic-service:8000` directly reaches these handlers, which is why `expose:` (never `ports:`) is what keeps that port off the host.
 
 ## Manual Caddy deployment
 
@@ -53,19 +53,15 @@ Access logs are one file per site - `/data/caddy/log` maps to `/var/log`, so the
 matter because each site block owns its own logger, and two logger instances rotating the same file step on
 each other's `roll_keep`.
 
-## The admin app behind `DIRECT_HOSTNAME`
+## The redirect behind `DIRECT_HOSTNAME`
 
-The catch-all route in that site block reverse-proxies `https://{$ADMIN_HOSTNAME}` - the Vercel `admin-page` site -
-which gives the login UI a second name that resolves straight to this box instead of only through Cloudflare.
-Nothing is deployed here: no container, one source of truth on Vercel. The hostname is a repository secret like the
-other three, so changing the front is a secret edit plus a redeploy, not a Caddyfile edit.
+The catch-all route in that site block answers `302` to `https://{$LIST_DOMAIN}{uri}`, so anything that is not
+`/bp`, `/btp` or `/h2` bounces to the OpenList host with path and query kept. The inbound path matchers are
+evaluated first, so the tunnels are untouched. `LIST_DOMAIN` is a repository secret like the other hostnames,
+so changing the target is a secret edit plus a redeploy, not a Caddyfile edit.
 
-The SPA keeps working behind that name because it calls relative `/api/*` and the login cookie is scoped to
-`.wwr.icu`, so `btp.wwr.icu` is same-site for `api.wwr.icu`.
-
-This is a front, not a second copy of the app: that route answers with `X-Robots-Tag: noindex, nofollow`, and it
-never touches `/bp`, `/btp`, `/h2` or `/h2t`. The trade is the cover - the proxy domain used to read as an ordinary blog in
-a browser and now reads as an admin panel.
+This is a bounce, not a second copy of anything: nothing is deployed here, and the old `ADMIN_HOSTNAME` front -
+which gave the login UI a second name resolving straight to this box - is gone.
 
 ## CI
 
@@ -76,7 +72,7 @@ a browser and now reads as an admin panel.
 - `deploy_all.yml` - everything at once
 - none of them touch `caddy` except `deploy_all`, which recreates it as part of `up -d`
 
-Required repository secrets: `SSH_HOSTNAME`, `API_HOSTNAME`, `DIRECT_HOSTNAME`, `RESOURCE_HOSTNAME`, `ADMIN_HOSTNAME`, `USERNAME`, `PRIVATE_KEY`, `PROXY_SECRET`, `BTP_SECRET`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`.
+Required repository secrets: `SSH_HOSTNAME`, `API_HOSTNAME`, `DIRECT_HOSTNAME`, `RESOURCE_HOSTNAME`, `ADMIN_HOSTNAME`, `LIST_DOMAIN`, `USERNAME`, `PRIVATE_KEY`, `PROXY_SECRET`, `BTP_SECRET`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`.
 
 `PROXY_SECRET` is the uuid the vless inbounds on `/bp` and `/h2` carry and the trojan password on `/h2t` (16 raw bytes, dashes optional), `BTP_SECRET` the btp secret on `/btp`.
 

@@ -12,6 +12,8 @@ on:
         required: true
       ADMIN_HOSTNAME:
         required: true
+      LIST_DOMAIN:
+        required: true
       USERNAME:
         required: true
       PRIVATE_KEY:
@@ -44,6 +46,8 @@ jobs:
           echo DIRECT_HOSTNAME=${{ secrets.DIRECT_HOSTNAME }} >> .env
           echo RESOURCE_HOSTNAME=${{ secrets.RESOURCE_HOSTNAME }} >> .env
           echo ADMIN_HOSTNAME=${{ secrets.ADMIN_HOSTNAME }} >> .env
+          echo LIST_DOMAIN=${{ secrets.LIST_DOMAIN }} >> .env
+          [ -n "${{ secrets.LIST_DOMAIN }}" ] || { echo "LIST_DOMAIN is empty"; exit 1; }
           sed -i "s/{PROXY_SECRET}/${{ secrets.PROXY_SECRET }}/g" bad_proxy/config.json
           id=$(sed -n 's/.*"users": \["\([^"]*\)"\].*/\1/p' bad_proxy/config.json | head -1 | tr -d '-')
           [ ${#id} -eq 32 ] || { echo "PROXY_SECRET is not a 16-byte uuid"; exit 1; }

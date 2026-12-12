@@ -14,6 +14,7 @@ services:
       - DIRECT_HOSTNAME=${DIRECT_HOSTNAME}
       - RESOURCE_HOSTNAME=${RESOURCE_HOSTNAME}
       - ADMIN_HOSTNAME=${ADMIN_HOSTNAME}
+      - LIST_DOMAIN=${LIST_DOMAIN}
     ports:
       - "443:443"
       - "80:80"
