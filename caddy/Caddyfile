@@ -2,7 +2,7 @@
 	tls me@wwr.icu
 	encode gzip
 
-	@api path /open/* /admin/* /file/*
+	@api path /open/* /admin/* /share/*
 	handle @api {
 		reverse_proxy {
 			to http://basic-service:8000
