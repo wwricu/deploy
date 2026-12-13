@@ -7,9 +7,9 @@ VPS stack: Caddy edge + basic-service + the proxy inbounds. The blog is a Vercel
 | Env var | Value | Served by |
 | --- | --- | --- |
 | `API_HOSTNAME` | `api.wwr.icu` (Cloudflare proxied) | Caddy: `/open/*` and `/admin/*` only |
-| `DIRECT_HOSTNAME` | `btp.wwr.icu` (Cloudflare DNS-only, must point at the VPS) | Caddy: `/bp`, `/btp`, `/h2`, `/h2t` proxies, everything else -> 302 to `https://{$LIST_DOMAIN}` |
+| `DIRECT_HOSTNAME` | `btp.wwr.icu` (Cloudflare DNS-only, must point at the VPS) | Caddy: `/bp`, `/btp`, `/h2`, `/h2t` proxies, everything else -> reverse proxy to `https://{$LIST_DOMAIN}` |
 | `RESOURCE_HOSTNAME` | `res.wwr.icu` (CNAME to `api.wwr.icu`) | Caddy: `/image/*` only |
-| `LIST_DOMAIN` | `list.wwr.icu` (Cloudflare proxied, OpenList) | redirect target of `DIRECT_HOSTNAME`'s catch-all |
+| `LIST_DOMAIN` | `list.wwr.icu` (Cloudflare proxied, OpenList) | reverse-proxy target of `DIRECT_HOSTNAME`'s catch-all |
 | `ADMIN_HOSTNAME` | `admin.wwr.icu` (Cloudflare proxied, Vercel `admin-page`) | no longer referenced by the Caddyfile; the secret and the container env are still wired |
 | `SSH_HOSTNAME` | the VPS address, used only as the CI ssh/scp target | not a site |
 
@@ -53,15 +53,15 @@ Access logs are one file per site - `/data/caddy/log` maps to `/var/log`, so the
 matter because each site block owns its own logger, and two logger instances rotating the same file step on
 each other's `roll_keep`.
 
-## The redirect behind `DIRECT_HOSTNAME`
+## The OpenList front behind `DIRECT_HOSTNAME`
 
-The catch-all route in that site block answers `302` to `https://{$LIST_DOMAIN}{uri}`, so anything that is not
-`/bp`, `/btp` or `/h2` bounces to the OpenList host with path and query kept. The inbound path matchers are
-evaluated first, so the tunnels are untouched. `LIST_DOMAIN` is a repository secret like the other hostnames,
-so changing the target is a secret edit plus a redeploy, not a Caddyfile edit.
+The catch-all route in that site block reverse-proxies `https://{$LIST_DOMAIN}`, so anything that is not `/bp`,
+`/btp` or `/h2` is fetched by this box from Cloudflare and handed to the client, which never talks to Cloudflare
+itself. The inbound path matchers are evaluated first, so the tunnels are untouched. `LIST_DOMAIN` is a repository
+secret like the other hostnames, so changing the target is a secret edit plus a redeploy, not a Caddyfile edit.
 
-This is a bounce, not a second copy of anything: nothing is deployed here, and the old `ADMIN_HOSTNAME` front -
-which gave the login UI a second name resolving straight to this box - is gone.
+This is a front, not a second copy: nothing is deployed here, and the old `ADMIN_HOSTNAME` front - which gave the
+login UI a second name resolving straight to this box - is gone.
 
 ## CI
 

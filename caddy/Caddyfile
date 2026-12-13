@@ -50,7 +50,11 @@
 	}
 
 	handle {
-		redir https://{$LIST_DOMAIN}{uri} temporary
+		encode gzip
+		header X-Robots-Tag "noindex, nofollow"
+		reverse_proxy {
+			to https://{$LIST_DOMAIN}
+		}
 	}
 
 	log {
