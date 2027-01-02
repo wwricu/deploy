@@ -1,102 +1,17 @@
-# deploy
+VPS deployment repo: deploys Caddy, basic-service and bad-proxy compose config and secrets via GitHub Actions.
 
-VPS stack: Caddy edge + basic-service + the proxy inbounds. The blog is a Vercel-only site.
+## Environment variables
 
-## Hostnames
-
-| Env var | Value | Served by |
+| Env var | Value | Used by |
 | --- | --- | --- |
-| `API_HOSTNAME` | `api.wwr.icu` (Cloudflare proxied) | Caddy: `/open/*` and `/admin/*` only |
-| `DIRECT_HOSTNAME` | `btp.wwr.icu` (Cloudflare DNS-only, must point at the VPS) | Caddy: `/bp`, `/btp`, `/h2`, `/h2t` proxies, everything else -> reverse proxy to `https://{$LIST_DOMAIN}` |
+| `API_HOSTNAME` | `api.wwr.icu` (Cloudflare proxied) | Caddy: `/open/*`, `/admin/*`, `/share/*` |
+| `DIRECT_HOSTNAME` | `btp.wwr.icu` (Cloudflare DNS-only, points at the VPS) | Caddy: `/bp`, `/btp`, `/h2` proxies; everything else -> `https://{$LIST_DOMAIN}` |
 | `RESOURCE_HOSTNAME` | `res.wwr.icu` (CNAME to `api.wwr.icu`) | Caddy: `/image/*` only |
 | `LIST_DOMAIN` | `list.wwr.icu` (Cloudflare proxied, OpenList) | reverse-proxy target of `DIRECT_HOSTNAME`'s catch-all |
-| `ADMIN_HOSTNAME` | `admin.wwr.icu` (Cloudflare proxied, Vercel `admin-page`) | no longer referenced by the Caddyfile; the secret and the container env are still wired |
-| `SSH_HOSTNAME` | the VPS address, used only as the CI ssh/scp target | not a site |
-
-Off this box: `wwr.icu`, `dev.wwr.icu` and `preview.wwr.icu` are the Vercel `blog-page` project,
-`devtoys.wwr.icu` is the Vercel `devtoys` project, and `admin.wwr.icu` is the Vercel `admin-page`
-project - it replaces `manage.wwr.icu`, which is retired. The SPA then bridges its own `/api/*` to
-`https://api.wwr.icu/admin/*`; nothing else of the admin app is served from the VPS.
-
-The `/bp`, `/btp`, `/h2` and `/h2t` inbounds used to live on `admin.wwr.icu` (in the Caddyfile bundled with the
-`admin-page` image). Once that name is a CNAME to Vercel it can no longer reach this box, so client configs
-naming `admin.wwr.icu` have to be re-imported against `btp.wwr.icu` - and `btp.wwr.icu` has to exist as a
-DNS-only A record before Caddy can get a certificate for it.
-
-## Split between open and privileged API
-
-basic-service answers on three path groups:
-
-- `/open/*` - what the blog renders. Public.
-- `/image/*` - image redirects. Public, but only exposed on `RESOURCE_HOSTNAME`.
-- `/admin/*` - login, manage, post, tag. Reachable from outside through Caddy's `/admin/*` route on `API_HOSTNAME` - no other path on that host is proxied to the service at all - and through that SPA's own `/api/*` bridge on `admin.wwr.icu`. Both are public URLs; inside the group the session cookie (`is_admin`) decides. There is no shared secret between Caddy and the service any more: a container on the compose network that dials `basic-service:8000` directly reaches these handlers, which is why `expose:` (never `ports:`) is what keeps that port off the host.
-
-## Manual Caddy deployment
-
-Caddy is no longer baked into the admin-page image; the file lives in [`caddy/Caddyfile`](caddy/Caddyfile) and runs from the official `caddy:2-alpine` image with a read-only bind mount.
-
-```bash
-cd /data/deploy
-
-docker compose up -d caddy                                   # first start / recreate
-docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile   # check before applying
-docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile     # apply edits
-docker compose logs -f caddy
-```
-
-The mount is a single-file bind mount: edit `/data/deploy/caddy/Caddyfile` in place (`vim`), do not replace it with `mv`/`scp` of a new file, or the running container keeps seeing the old inode and you need `docker compose up -d --force-recreate caddy` instead.
-
-Certificates and ACME state live in the `/data/caddy/data` volume, so recreating the container does not reissue them.
-
-Access logs are one file per site - `/data/caddy/log` maps to `/var/log`, so they land on the host as
-`/data/caddy/log/caddy-api.log`, `caddy-direct.log` and `caddy-resource.log` (10 MiB x 10 each). Separate files
-matter because each site block owns its own logger, and two logger instances rotating the same file step on
-each other's `roll_keep`.
-
-## The OpenList front behind `DIRECT_HOSTNAME`
-
-The catch-all route in that site block reverse-proxies `https://{$LIST_DOMAIN}`, so anything that is not `/bp`,
-`/btp` or `/h2` is fetched by this box from Cloudflare and handed to the client, which never talks to Cloudflare
-itself. The inbound path matchers are evaluated first, so the tunnels are untouched. `LIST_DOMAIN` is a repository
-secret like the other hostnames, so changing the target is a secret edit plus a redeploy, not a Caddyfile edit.
-
-This is a front, not a second copy: nothing is deployed here, and the old `ADMIN_HOSTNAME` front - which gave the
-login UI a second name resolving straight to this box - is gone.
-
-## CI
-
-`workflow_dispatch` only, all of them run `clean_deploy.yml` first (it rewrites `/data/deploy`, including `.env` and the Caddyfile, from the repo plus the repository secrets):
-
-- `deploy_service.yml` - basic-service release
-- `deploy_proxy.yml` - bad-proxy-core release
-- `deploy_all.yml` - everything at once
-- none of them touch `caddy` except `deploy_all`, which recreates it as part of `up -d`
-
-Required repository secrets: `SSH_HOSTNAME`, `API_HOSTNAME`, `DIRECT_HOSTNAME`, `RESOURCE_HOSTNAME`, `ADMIN_HOSTNAME`, `LIST_DOMAIN`, `USERNAME`, `PRIVATE_KEY`, `PROXY_SECRET`, `BTP_SECRET`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`.
-
-`PROXY_SECRET` is the uuid the vless inbounds on `/bp` and `/h2` carry and the trojan password on `/h2t` (16 raw bytes, dashes optional), `BTP_SECRET` the btp secret on `/btp`.
-
-## Deploy account
-
-CI logs in as `wwr`, not `root`. Two facts make that enough: `wwr` is in the `docker` group, which is what
-`docker compose` needs, and `clean_deploy.yml` only ever writes *inside* `/data/deploy` - it clears the contents with
-`find /data/deploy -mindepth 1 -delete` rather than deleting the directory, so the ownership set below survives every
-deploy and nothing in the pipeline needs write access to `/data` itself.
-
-Switching over takes two repository secrets and one root command:
-
-1. `USERNAME` = `wwr`, and `PRIVATE_KEY` = a key whose public half is appended to `~wwr/.ssh/authorized_keys`
-   (that file is `wwr`-owned, so no root needed to add it).
-2. As `root`, once: `mkdir -p /data/deploy && chown -R wwr:wwr /data/deploy`. This also retires the uid `1001`
-   files the old root login left behind - those came from the runner's user id being preserved when root untarred.
-
-`/data/caddy` and `/data/basic-service` stay `root`-owned on purpose: the containers write them as root, and the host
-only reads them (`755`). Keeping them out of `/data/deploy` is what protects the certificates and the database from
-the deploy-time wipe above.
-
-Once a `deploy_all` run has succeeded under the new account, `PermitRootLogin no` can be set in
-`/etc/ssh/sshd_config` (`PasswordAuthentication` is already `no`); `sudo` still covers the two cases above
-interactively. One failure mode to know: if a bind mount source is ever misspelled, Docker creates the missing path
-as a **root-owned directory** inside `/data/deploy`, and the next `find -delete` stops with Permission denied. That
-needs a root cleanup of the stray directory, not another `chown`.
-
+| `ADMIN_HOSTNAME` | `admin.wwr.icu` (Cloudflare proxied, Vercel `admin-page`) | compose container env; not referenced by the Caddyfile |
+| `SSH_HOSTNAME` | VPS address | CI ssh/scp target |
+| `USERNAME` | deploy user on VPS (`wwr`) | CI ssh/scp login |
+| `PRIVATE_KEY` | SSH private key for `USERNAME` | CI ssh/scp auth |
+| `PROXY_SECRET` | 32-hex-digit UUID (dashes optional after substitution) | substituted into `bad_proxy/config.json` as the shared secret for `/bp`, `/btp`, `/h2` |
+| `CF_ACCOUNT_ID` | Cloudflare account ID | Cloudflare KV (basic-service config) |
+| `CF_API_TOKEN` | Cloudflare API token | Cloudflare KV (basic-service config) |

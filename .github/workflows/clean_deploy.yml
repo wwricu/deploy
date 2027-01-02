@@ -30,14 +30,6 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: appleboy/ssh-action@v0.1.10
-        with:
-          host: ${{ secrets.SSH_HOSTNAME }}
-          username: ${{ secrets.USERNAME }}
-          key: ${{ secrets.PRIVATE_KEY }}
-          script: |
-            mkdir -p /data/deploy
-            find /data/deploy -mindepth 1 -delete
       - uses: actions/checkout@v4
       - run: |
           echo CF_ACCOUNT_ID=${{ secrets.CF_ACCOUNT_ID }} >> .env
@@ -52,11 +44,29 @@ jobs:
           id=$(sed -n 's/.*"users": \["\([^"]*\)"\].*/\1/p' bad_proxy/config.json | head -1 | tr -d '-')
           [ ${#id} -eq 32 ] || { echo "PROXY_SECRET is not a 16-byte uuid"; exit 1; }
           python3 -m json.tool bad_proxy/config.json > /dev/null
-      - uses: appleboy/scp-action@master
+      - uses: appleboy/ssh-action@v0.1.10
+        with:
+          host: ${{ secrets.SSH_HOSTNAME }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.PRIVATE_KEY }}
+          script: |
+            rm -rf /data/deploy/.staging
+            mkdir -p /data/deploy/.staging
+      - uses: appleboy/scp-action@v1.0.0
         with:
           host: ${{ secrets.SSH_HOSTNAME }}
           username: ${{ secrets.USERNAME }}
           key: ${{ secrets.PRIVATE_KEY }}
           source: "."
-          target: "/data/deploy"
+          target: "/data/deploy/.staging"
           overwrite: true
+      - uses: appleboy/ssh-action@v0.1.10
+        with:
+          host: ${{ secrets.SSH_HOSTNAME }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.PRIVATE_KEY }}
+          script: |
+            find /data/deploy -mindepth 1 -not -path '/data/deploy/.staging' -not -path '/data/deploy/.staging/*' -delete
+            cp -a /data/deploy/.staging/. /data/deploy/
+            chmod 600 /data/deploy/.env /data/deploy/bad_proxy/config.json
+            rm -rf /data/deploy/.staging

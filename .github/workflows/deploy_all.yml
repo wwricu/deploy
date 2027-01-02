@@ -23,8 +23,6 @@ jobs:
             docker pull wwricu/basic-service:latest
             docker pull wwricu/bad-proxy-core:latest
             docker pull caddy:2-alpine
-            docker stop $(docker ps -aq)
-            docker rm $(docker ps -aq)
             cd /data/deploy
+            docker compose -f docker-compose.yml down --remove-orphans
             docker compose -f docker-compose.yml up -d
-            docker image prune -f
